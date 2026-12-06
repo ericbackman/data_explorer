@@ -70,6 +70,9 @@ q3_*.csv
 
 # Generated charts (regenerable)
 *.png
+# ...except the Data Lab icons, rendered by backman-design/mark/site_icons.py
+!nba_site/apple-touch-icon.png
+!nba_site/favicon-32.png
 
 # trades — generated flowcharts/boards (regenerable via `python -m trades`)
 trades/*.svg
