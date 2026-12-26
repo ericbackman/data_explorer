@@ -267,7 +267,6 @@ def load_people(conn: sqlite3.Connection, rows: list[dict]) -> int:
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         records,
     )
-    conn.commit()
     return len(records)
 
 
@@ -291,7 +290,6 @@ def load_batting(conn: sqlite3.Connection, rows: list[dict]) -> int:
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         records,
     )
-    conn.commit()
     return len(records)
 
 
@@ -318,7 +316,6 @@ def load_pitching(conn: sqlite3.Connection, rows: list[dict]) -> int:
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         records,
     )
-    conn.commit()
     return len(records)
 
 
@@ -332,7 +329,6 @@ def load_awards_players(conn: sqlite3.Connection, rows: list[dict]) -> int:
         "INSERT INTO awards_players (player_id, award_id, year_id, lg_id, tie, notes) VALUES (?,?,?,?,?,?)",
         records,
     )
-    conn.commit()
     return len(records)
 
 
@@ -351,13 +347,14 @@ def load_hall_of_fame(conn: sqlite3.Connection, rows: list[dict]) -> int:
            VALUES (?,?,?,?,?,?,?,?,?)""",
         records,
     )
-    conn.commit()
     return len(records)
 
 
 def load_chadwick_tables(conn: sqlite3.Connection, session) -> dict[str, int]:
     """Download (or read cached) the 5 Lahman CSVs and load all 5 tables.
-    Clears + reloads each table (small, cheap, avoids partial-reload drift)."""
+    Clears + reloads each table (small, cheap, avoids partial-reload drift), all in one
+    transaction: a value that does not parse, or a file with no rows, leaves the
+    previous five tables as they were."""
     paths = chadwick.fetch_lahman_csvs(session, CHADWICK_RAW_DIR)
 
     people_rows = _read_csv(paths["People.csv"])
@@ -366,20 +363,22 @@ def load_chadwick_tables(conn: sqlite3.Connection, session) -> dict[str, int]:
     awards_rows = _read_csv(paths["AwardsPlayers.csv"])
     hof_rows = _read_csv(paths["HallOfFame.csv"])
 
-    conn.execute("DELETE FROM people")
-    conn.execute("DELETE FROM batting")
-    conn.execute("DELETE FROM pitching")
-    conn.execute("DELETE FROM awards_players")
-    conn.execute("DELETE FROM hall_of_fame")
-    conn.commit()
-
-    counts = {
-        "people": load_people(conn, people_rows),
-        "batting": load_batting(conn, batting_rows),
-        "pitching": load_pitching(conn, pitching_rows),
-        "awards_players": load_awards_players(conn, awards_rows),
-        "hall_of_fame": load_hall_of_fame(conn, hof_rows),
-    }
+    with conn:  # commits at the end, rolls back on any exception
+        conn.execute("DELETE FROM people")
+        conn.execute("DELETE FROM batting")
+        conn.execute("DELETE FROM pitching")
+        conn.execute("DELETE FROM awards_players")
+        conn.execute("DELETE FROM hall_of_fame")
+        counts = {
+            "people": load_people(conn, people_rows),
+            "batting": load_batting(conn, batting_rows),
+            "pitching": load_pitching(conn, pitching_rows),
+            "awards_players": load_awards_players(conn, awards_rows),
+            "hall_of_fame": load_hall_of_fame(conn, hof_rows),
+        }
+        empty = [table for table, n in counts.items() if n == 0]
+        if empty:
+            raise ValueError(f"no usable rows for {', '.join(empty)}; the previous tables were kept")
     return counts
 
 
