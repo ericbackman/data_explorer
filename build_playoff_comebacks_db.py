@@ -15,6 +15,7 @@ Usage:
 
 import sqlite3
 import argparse
+import os
 import pathlib
 import pandas as pd
 
@@ -309,8 +310,32 @@ def verify(conn: sqlite3.Connection):
         print(f"  {row[0]} vs {row[4]} ({row[3]} {row[2]}): "
               f"{row[6]} comebacks from 15+, biggest deficit {row[7]}")
 
-    db_size = DB_PATH.stat().st_size / (1024 * 1024)
+    db_size = conn.execute("SELECT page_count * page_size FROM pragma_page_count, pragma_page_size").fetchone()[0] / (1024 * 1024)
     print(f"\n-- Database size: {db_size:.2f} MB --")
+
+
+def carry_over(conn: sqlite3.Connection, previous: pathlib.Path) -> list[str]:
+    """Copy every table this script does not build from the previous database.
+
+    fetch_playoff_boxscores.py keeps its tables in the same file, and refilling them
+    takes thousands of slow API calls. Returns the names of the tables copied."""
+    conn.execute("ATTACH DATABASE ? AS previous", (str(previous),))
+    ours = {name for (name,) in conn.execute("SELECT name FROM main.sqlite_master")}
+    objects = [row for row in conn.execute(
+        "SELECT type, name, sql FROM previous.sqlite_master "
+        "WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' "
+        "ORDER BY CASE type WHEN 'table' THEN 0 ELSE 1 END"
+    ) if row[1] not in ours]
+    copied = []
+    with conn:
+        for kind, name, sql in objects:
+            conn.execute(sql)
+            if kind == "table":
+                quoted = '"' + name.replace('"', '""') + '"'
+                conn.execute(f"INSERT INTO main.{quoted} SELECT * FROM previous.{quoted}")
+                copied.append(name)
+    conn.execute("DETACH DATABASE previous")
+    return copied
 
 
 def main():
@@ -325,13 +350,11 @@ def main():
 
     print(f"Building database: {DB_PATH}")
 
-    if DB_PATH.exists():
-        DB_PATH.unlink()
-
-    conn = sqlite3.connect(DB_PATH)
-
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA synchronous=NORMAL")
+    # Built beside the working database and swapped in at the end, so a malformed CSV or
+    # an interrupted run leaves the old one as it was.
+    building = DB_PATH.with_name(DB_PATH.stem + ".building.db")
+    building.unlink(missing_ok=True)
+    conn = sqlite3.connect(building)
 
     print("\n[1/3] Creating schema...")
     create_schema(conn)
@@ -344,10 +367,15 @@ def main():
     conn.execute("ANALYZE")  # update query planner statistics
     conn.commit()
 
+    if DB_PATH.exists():
+        print(f"  Kept from the previous database: {', '.join(carry_over(conn, DB_PATH)) or 'nothing'}")
+
     if args.verify:
         verify(conn)
 
+    conn.execute("PRAGMA journal_mode=WAL")
     conn.close()
+    os.replace(building, DB_PATH)
     db_size = DB_PATH.stat().st_size / (1024 * 1024)
     print(f"\nDone! {DB_PATH} ({db_size:.2f} MB)")
 
