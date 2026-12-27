@@ -104,14 +104,22 @@ def parse_pbp(df: pd.DataFrame, game_id: str) -> list[dict]:
 def load(conn: sqlite3.Connection, game_id: str, rows: list[dict]) -> int:
     """Replace all rows for one game (delete-then-insert). There's no per-event
     natural key (V3 reuses actionNumber for linked events), so idempotency is per
-    game: re-fetching a game cleanly replaces its rows and never drops events."""
-    conn.execute("DELETE FROM play_by_play WHERE game_id = ?", (str(game_id).zfill(10),))
-    if rows:
-        placeholders = ",".join("?" * len(COLS))
+    game: re-fetching a game cleanly replaces its rows and never drops events.
+
+    All or nothing: a failure part way puts the game back as it was. A game with any
+    rows counts as loaded (games_to_fetch), so half of one would never be fetched again."""
+    placeholders = ",".join("?" * len(COLS))
+    values = [tuple(r.get(c) for c in COLS) for r in rows]
+    conn.execute("SAVEPOINT one_game")
+    try:
+        conn.execute("DELETE FROM play_by_play WHERE game_id = ?", (str(game_id).zfill(10),))
         conn.executemany(
-            f"INSERT INTO play_by_play ({','.join(COLS)}) VALUES ({placeholders})",
-            [tuple(r.get(c) for c in COLS) for r in rows],
-        )
+            f"INSERT INTO play_by_play ({','.join(COLS)}) VALUES ({placeholders})", values)
+    except BaseException:
+        conn.execute("ROLLBACK TO one_game")
+        conn.execute("RELEASE one_game")
+        raise
+    conn.execute("RELEASE one_game")
     return len(rows)
 
 

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -159,8 +160,13 @@ def export_table(
     total = 0
     anomalies: dict[str, int] = {}
 
+    # Written beside the final name and moved over it once complete: the loader takes
+    # whatever has the final name, and a run that stops part way still closes the file,
+    # so a short one would look good and replace the table in BigQuery.
+    part_path = out_dir / f"{name}.parquet.partial"
+
     # ZSTD over SNAPPY: BigQuery reads both, and the upload is the slow part.
-    writer = pq.ParquetWriter(out_path, schema, compression="zstd")
+    writer = pq.ParquetWriter(part_path, schema, compression="zstd")
     try:
         batch = first
         while batch:
@@ -173,6 +179,7 @@ def export_table(
             batch = cur.fetchmany(BATCH_ROWS)
     finally:
         writer.close()
+    os.replace(part_path, out_path)
 
     size_mb = out_path.stat().st_size / (1024 * 1024)
     LOG.info("%s: %s rows -> %s (%.1f MB)", name, f"{total:,}", out_path.name, size_mb)

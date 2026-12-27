@@ -38,8 +38,23 @@ def run(cmd, cwd=None):
     subprocess.run(cmd, cwd=cwd, check=True)
 
 
+def git_files(*flags):
+    """Paths under this folder that `git ls-files` lists, relative to it."""
+    out = subprocess.run(["git", "ls-files", "-z", *flags], cwd=HERE, check=True,
+                         capture_output=True, text=True, encoding="utf-8").stdout
+    return [p for p in out.split("\0") if p]
+
+
 def mirror_into(dest):
-    """Copy nba_site/ contents into dest, skipping EXCLUDE and cache files."""
+    """Copy the files git tracks here into dest, skipping EXCLUDE and cache files.
+
+    Tracked files only, never the whole folder: the mirror is public, and a git-ignored
+    file is one somebody decided not to publish. A new file that is neither tracked nor
+    ignored stops the deploy, because leaving it out could publish a page without it."""
+    undecided = git_files("--others", "--exclude-standard")
+    if undecided:
+        raise SystemExit("Not deployed. Commit these files or add them to .gitignore first:\n  "
+                         + "\n  ".join(undecided))
     # Clear dest's tracked files (keep .git, and .github — the mirror repo
     # carries its own Cloudflare Pages deploy workflow that does not exist in
     # the source tree; clearing it would silently kill deploy-on-push)
@@ -50,18 +65,13 @@ def mirror_into(dest):
         shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
 
     # Copy fresh from nba_site/
-    def _ignore(_dir, names):
-        return [n for n in names if n in EXCLUDE or n.endswith(".cache.json")]
-
-    for entry in os.listdir(HERE):
-        if entry in EXCLUDE:
-            continue
-        src = os.path.join(HERE, entry)
-        dst = os.path.join(dest, entry)
-        if os.path.isdir(src):
-            shutil.copytree(src, dst, ignore=_ignore)
-        else:
-            shutil.copy2(src, dst)
+    for rel in git_files():
+        src = os.path.join(HERE, rel)
+        if EXCLUDE & set(rel.split("/")) or rel.endswith(".cache.json") or not os.path.exists(src):
+            continue  # not existing: deleted here, so it goes from the site too
+        dst = os.path.join(dest, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy2(src, dst)
 
     # Always ship a .gitignore so cache files can never be published by hand
     with open(os.path.join(dest, ".gitignore"), "w", encoding="utf-8") as f:

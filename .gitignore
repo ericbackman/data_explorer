@@ -93,7 +93,7 @@ mlb/data/
 # wild-collective (fixed 2026-08-29) — the rule was written for media, then code
 # was added to the same directory and vanished from git. Ignoring the artifacts
 # means anything else that lands in there stays visible.
-bigquery/export/*.parquet
+bigquery/export/*.parquet*
 
 # Local HTML renders of the almanac study. The markdown is the source of truth
 # (and currently richer than any render); a committed copy only invites drift.
