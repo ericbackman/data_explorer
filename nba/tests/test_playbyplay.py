@@ -1,6 +1,9 @@
 """Play-by-play parse + resumability tests (no network)."""
 
+import sqlite3
+
 import pandas as pd
+import pytest
 
 from nba import db, playbyplay
 
@@ -63,3 +66,19 @@ def test_load_keeps_linked_events_and_is_idempotent():
     playbyplay.load(conn, "1", rows)  # re-run the same game
     n = conn.execute("SELECT COUNT(*) FROM play_by_play WHERE game_id='0000000001'").fetchone()[0]
     assert n == 2  # both linked events kept; re-load replaced rather than appended
+
+
+def test_a_load_that_fails_part_way_leaves_the_game_unloaded():
+    # A game with any rows counts as loaded, so half of one would never be fetched again.
+    conn = db.connect(":memory:")
+    conn.executescript(playbyplay.SCHEMA_SQL)
+    rows = [{"game_id": "0000000001", "action_number": n} for n in (1, 2, None)]  # NOT NULL column
+    with pytest.raises(sqlite3.IntegrityError):
+        playbyplay.load(conn, "1", rows)
+    conn.commit()
+    assert conn.execute("SELECT COUNT(*) FROM play_by_play").fetchone()[0] == 0
+
+    playbyplay.load(conn, "1", rows[:2])
+    with pytest.raises(sqlite3.IntegrityError):
+        playbyplay.load(conn, "1", rows)  # a failed refetch keeps what was there
+    assert conn.execute("SELECT COUNT(*) FROM play_by_play").fetchone()[0] == 2
