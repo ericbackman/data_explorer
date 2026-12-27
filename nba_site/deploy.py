@@ -27,7 +27,9 @@ REPO_URL    = "https://github.com/ericbackman/nba-data-lab.git"
 # raw StatCan/CRA CSVs in one. The older `.cache.json` was a single file, and
 # matching only that name mirrored the whole directory into the public site
 # repo: measured at 28.2 MB and 121 cache files before this line was fixed.
-EXCLUDE     = {".cache", ".cache.json", ".git", "__pycache__"}
+# `.github` belongs to the published repo. It is there when this runs from a clone of
+# that repo, and copying it over the one mirror_into keeps failed every time.
+EXCLUDE     = {".cache", ".cache.json", ".git", ".github", "__pycache__"}
 
 
 def run(cmd, cwd=None):
